@@ -1,0 +1,52 @@
+{% extends "base.html" %}{% block content %}
+<p class="muted"><a href="{{ url_for('index') }}">Explore</a> / {{ item.category|title }}</p>
+<h1>{{ item.title }}</h1><p class="muted">{{ item.creator }} · {{ item.genre }}</p>
+<div class="panel">
+{% if delivery and delivery.status == 'ready' and hls_url %}
+  <div class="row" style="justify-content:space-between;margin-bottom:10px"><label for="stream-quality" class="muted">Playback quality</label><select id="stream-quality" class="field" style="max-width:190px"><option value="720" selected>Start at 720p</option><option value="1080">Prefer 1080p</option><option value="auto">Auto (adaptive)</option></select></div>
+  <video id="zuriflix-stream-player" class="player" controls playsinline preload="metadata" poster="{{ item.poster_url }}" {% if request.args.get('autoplay') == '1' %}autoplay{% endif %}></video><label class="muted"><input type="checkbox" id="low-data-mode"> Low-data mode (limit quality to 720p)</label>
+  <p class="muted" style="font-size:12px">Adaptive HLS · starts at 720p when the source provides it; automatically falls back when bandwidth or device limits require.</p>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <script>
+  (() => { const video=document.getElementById('zuriflix-stream-player'); const src={{ hls_url|tojson }};
+    let hls=null; const quality=document.getElementById('stream-quality'); const lowData=document.getElementById('low-data-mode'); if(lowData){lowData.addEventListener('change',()=>{if(lowData.checked){quality.value='720';quality.dispatchEvent(new Event('change'));}else{quality.value='auto';quality.dispatchEvent(new Event('change'));}});}
+    if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src=src; quality.disabled=true; quality.title='Quality selection is managed by the native player on this device.'; }
+    else if (window.Hls && Hls.isSupported()) { hls=new Hls({enableWorker:true,lowLatencyMode:false, startLevel:-1}); hls.loadSource(src); hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED,()=>{applyQuality();});
+      function applyQuality(){ if(!hls || !hls.levels.length)return; const pref=quality.value; if(pref==='auto'){hls.currentLevel=-1;return;} const target=Number(pref); let choices=hls.levels.map((l,i)=>({i,h:l.height||0})).filter(x=>x.h>0); let chosen=choices.filter(x=>x.h<=target).sort((a,b)=>b.h-a.h)[0] || choices.sort((a,b)=>a.h-b.h)[0]; hls.currentLevel=chosen?chosen.i:-1; }
+      quality.addEventListener('change',applyQuality); hls.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal){console.error('Stream playback error',data.type);}}); }
+    else { video.outerHTML='<p class="muted">This browser does not support HLS playback. Try a current browser or supported device.</p>'; }
+    if ('mediaSession' in navigator) { navigator.mediaSession.metadata=new MediaMetadata({title:{{ item.title|tojson }},artist:{{ item.creator|tojson }},album:'ZuriFlix'}); navigator.mediaSession.setActionHandler('play',()=>video.play()); navigator.mediaSession.setActionHandler('pause',()=>video.pause()); }
+  })();
+  </script>
+{% elif delivery and delivery.status in ['awaiting_upload','queued','downloading','processing','ready'] %}
+  <div class="empty"><h2>Preparing your stream</h2><p>Video processing is {{ '%.0f'|format(delivery.pct_complete or 0) }}% complete. Please check again shortly.</p></div>
+{% elif delivery and delivery.status == 'error' %}
+  <div class="empty"><h2>Stream processing needs attention</h2><p class="muted">The content team has been notified.</p></div>
+{% elif item.asset and item.asset.stream_url and item.asset.rights_confirmed %}
+  {% if item.category == 'music' %}<audio class="player" style="height:60px;aspect-ratio:auto" controls preload="metadata" {% if request.args.get('autoplay') == '1' %}autoplay{% endif %}><source src="{{ item.asset.stream_url }}">Your browser does not support audio playback.</audio>{% else %}<video id="zuriflix-direct-player" class="player" controls playsinline preload="metadata" poster="{{ item.poster_url }}" {% if request.args.get('autoplay') == '1' %}autoplay{% endif %}><source src="{{ item.asset.stream_url }}">Your browser does not support HTML5 video.</video>{% endif %}
+  <p class="muted" style="font-size:12px">Playing an authorised media source.</p>
+{% elif delivery and not can_watch %}
+  <div class="empty"><h2>{% if current_user.is_authenticated %}Upgrade to watch{% else %}Sign in to watch{% endif %}</h2><p>This licensed title requires a {{ delivery.min_plan|title }} plan.</p>{% if not current_user.is_authenticated %}<a class="btn" href="{{ url_for('login',next=request.path) }}">Sign in</a>{% endif %} <a class="btn secondary" href="{{ url_for('plans') }}">View plans</a></div>
+{% else %}
+  <iframe id="zuriflix-youtube-player" class="player" src="https://www.youtube-nocookie.com/embed/{{ item.youtube_id }}?rel=0&amp;enablejsapi=1&amp;autoplay={{ 1 if request.args.get('autoplay') == '1' else 0 }}" title="{{ item.title }}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+  <p class="muted" style="font-size:12px">You are watching inside ZuriFlix using the source provider's embedded player. Playback restrictions set by the rights holder still apply.</p>
+{% endif %}
+<script>
+(()=>{const media=document.querySelector('audio,video');if(!media||!('mediaSession' in navigator))return;try{navigator.mediaSession.metadata=new MediaMetadata({title:{{ item.title|tojson }},artist:{{ item.creator|tojson }},album:'ZuriFlix'});navigator.mediaSession.setActionHandler('play',()=>media.play());navigator.mediaSession.setActionHandler('pause',()=>media.pause());}catch(e){}}
+)();</script>
+{% if playback_error %}<p class="flash warning">{{ playback_error }}</p>{% endif %}
+<p>{{ item.description }}</p><small class="muted">{{ item.license_note }}</small>
+{% if current_user.is_authenticated and item.asset and item.asset.download_url and item.asset.download_enabled and item.asset.rights_confirmed %}<p style="margin-top:14px"><a class="btn" href="{{ url_for('download_media',media_id=item.id) }}">↓ Download authorised copy</a> <small class="muted">Premium feature; only available where the licence permits downloads.</small></p>{% endif %}
+<div class="next-controls"><label><input type="checkbox" id="autoplay-next" checked> Automatically play next title</label><span id="next-status" class="muted">Up next loads from your catalogue.</span></div>
+{% if current_user.is_authenticated %}<form method="post" action="{{ url_for('create_watch_party',media_id=item.id) }}" style="margin-top:12px"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn secondary">Create watch party</button></form><form method="post" action="{{ url_for('toggle_watchlist',media_id=item.id) }}" style="margin-top:15px"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn secondary">＋ Add / remove from My List</button></form>{% endif %}
+</div>
+{% if related %}<section class="shelf"><h2>More like this</h2><div class="rail">{% for rec in related %}<article class="rail-card"><a href="{{ url_for('media_detail',media_id=rec.id) }}"><img class="rail-poster" src="{{ rec.poster_url or ('https://i.ytimg.com/vi/'+rec.youtube_id+'/hqdefault.jpg') }}" alt="" loading="lazy"><div class="rail-meta"><h3>{{ rec.title }}</h3><p>{{ rec.creator }} · {{ rec.genre }}</p><span class="play-label">▶ Play</span></div></a></article>{% endfor %}</div></section>{% endif %}
+<style>.next-controls{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid #30303c;margin-top:18px;padding-top:15px;font-size:13px}.shelf{margin:28px 0}.rail{display:flex;gap:13px;overflow-x:auto;padding-bottom:12px}.rail-card{flex:0 0 175px;background:#17171f;border:1px solid #30303c;border-radius:11px;overflow:hidden}.rail-poster{width:100%;aspect-ratio:16/10;object-fit:cover}.rail-meta{padding:10px}.rail-meta h3{font-size:13px;margin:0 0 5px}.rail-meta p{font-size:11px;color:#aaa;margin:0 0 7px}.play-label{font-size:11px;color:#ff6a91}</style>
+<script>
+(()=>{const toggle=document.getElementById('autoplay-next'),status=document.getElementById('next-status');let next=null;async function loadNext(){try{const r=await fetch({{ url_for('api_media_next',media_id=item.id)|tojson }});const d=await r.json();next=d.next;if(next)status.textContent='Next: '+next.title;else status.textContent='No more titles in this category yet.';}catch(e){status.textContent='Next title unavailable.';}}async function advance(){if(!toggle||!toggle.checked)return;await loadNext();if(next)window.location.assign(next.url+'?autoplay=1');}const media=document.querySelector('audio,video');if(media){media.addEventListener('ended',advance);if({{ 'true' if request.args.get('autoplay') == '1' else 'false' }}){const p=media.play();if(p&&p.catch)p.catch(()=>{status.textContent='Press Play to start; your browser blocked automatic playback.';});}}
+ const yt=document.getElementById('zuriflix-youtube-player');if(yt){const tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';document.head.appendChild(tag);window.onYouTubeIframeAPIReady=()=>{if(!window.YT||!YT.Player)return;new YT.Player('zuriflix-youtube-player',{events:{onStateChange:e=>{if(e.data===0)advance();}}});};}
+ loadNext();})();
+</script>
+<h2>Community comments</h2>{% if current_user.is_authenticated %}<form method="post" action="{{ url_for('add_comment',media_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><textarea class="field" name="body" maxlength="500" required placeholder="Share a respectful comment"></textarea><button class="btn" style="margin-top:8px">Post comment</button></form>{% else %}<p class="muted"><a href="{{ url_for('login') }}">Sign in</a> to comment.</p>{% endif %}
+{% for c in comments %}<div class="panel"><b>{{ c.user.name }}</b><p>{{ c.body }}</p><small class="muted">{{ c.created_at.strftime('%d %b %Y') }}</small></div>{% else %}<p class="muted">No comments yet.</p>{% endfor %}{% endblock %}

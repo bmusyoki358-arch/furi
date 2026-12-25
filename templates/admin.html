@@ -1,0 +1,55 @@
+{% extends "base.html" %}{% block content %}
+<h1>Administrator dashboard</h1>
+<div class="grid">
+<div class="panel"><h2>KES {{ '{:,}'.format(total_revenue) }}</h2><p class="muted">Confirmed M-PESA revenue</p></div>
+<div class="panel"><h2>{{ total_users }}</h2><p class="muted">Registered users</p></div>
+<div class="panel"><h2>{{ total_media }}</h2><p class="muted">Catalogue entries</p></div>
+<div class="panel"><h2>{{ subscriptions|selectattr('status','equalto','active')|list|length }}</h2><p class="muted">Active subscriptions</p></div>
+</div>
+<div class="panel">
+<h2>Add a catalogue title</h2><p class="muted">Add a YouTube embed only where permitted. For first-party/licensed delivery, confirm rights below and then use the secure Stream upload workflow in the catalogue.</p>
+<form method="post" action="{{ url_for('admin_add_media') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="grid">
+<input class="field" name="title" placeholder="Title" required><input class="field" name="creator" placeholder="Creator / channel">
+<select class="field" name="category"><option value="video">Video</option><option value="music">Music</option></select><input class="field" name="genre" placeholder="Genre / category">
+<input class="field" name="youtube_id" placeholder="11-character YouTube video ID" required></div>
+<textarea class="field" name="description" placeholder="Description" style="margin-top:10px"></textarea>
+<label><input type="checkbox" name="rights_confirmed" value="yes" required> I own or have permission to feature this content.</label><button class="btn" style="margin-top:12px">Add to catalogue</button></form></div>
+<div class="panel"><h2>Licensed media delivery</h2>
+<p class="muted">For videos, Cloudflare Stream provides managed encoding, adaptive HLS playback and CDN delivery. It must be configured in Render first. For music, attach a licensed audio URL from your authorised audio/CDN provider. Never upload content without distribution rights.</p>
+<div style="overflow-x:auto"><table><tr><th>Title</th><th>Type / status</th><th>Rights & audio/CDN URL</th><th>Adaptive video upload</th><th>Visibility</th></tr>
+{% for m in media %}<tr>
+<td><b>{{ m.title }}</b><br><small class="muted">ID {{ m.id }}</small></td>
+<td>{{ m.category }}<br><small class="muted">{% if m.stream_delivery %}{{ m.stream_delivery.status }} · {{ '%.0f'|format(m.stream_delivery.pct_complete or 0) }}%{% elif m.asset and m.asset.stream_url %}Direct stream configured{% else %}No first-party stream{% endif %}</small></td>
+<td><form method="post" action="{{ url_for('admin_save_media_asset',media_id=m.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input class="field" name="stream_url" type="url" placeholder="Licensed HTTPS audio/video URL" value="{{ m.asset.stream_url if m.asset else '' }}" style="margin:5px 0">
+<input class="field" name="download_url" type="url" placeholder="HTTPS download URL (optional)" value="{{ m.asset.download_url if m.asset else '' }}" style="margin:5px 0">
+<label><input type="checkbox" name="rights_confirmed" value="yes" {% if m.asset and m.asset.rights_confirmed %}checked{% endif %}> Distribution rights confirmed</label><br>
+<label><input type="checkbox" name="download_enabled" value="yes" {% if m.asset and m.asset.download_enabled %}checked{% endif %}> Enable Premium download</label><br>
+<button class="btn small" style="margin-top:6px">Save rights / URL</button></form></td>
+<td>{% if m.category == 'video' %}<form class="cf-upload-form" data-endpoint="{{ url_for('admin_create_cloudflare_upload',media_id=m.id) }}" style="min-width:220px">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<select class="field" name="min_plan" style="margin:5px 0"><option value="free">Free access</option><option value="plus">Plus access</option><option value="premium">Premium access</option></select>
+<input class="field" name="max_duration" type="number" min="60" max="21600" value="7200" aria-label="Maximum duration in seconds" style="margin:5px 0">
+<input class="field" type="file" accept="video/*" required style="margin:5px 0">
+<button class="btn small" type="submit">Create secure upload & send video</button><small class="muted upload-status" style="display:block;margin-top:7px">Basic browser upload supports files up to 200 MB. Use Stream Dashboard or a resumable TUS workflow for larger files.</small>
+</form>{% else %}<small class="muted">Use the licensed HTTPS audio/CDN URL in the rights form.</small>{% endif %}</td>
+<td><form method="post" action="{{ url_for('admin_toggle_media',media_id=m.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn secondary small">{{ 'Hide' if m.is_published else 'Publish' }}</button></form></td>
+</tr>{% endfor %}</table></div></div>
+<div class="panel"><h2>Live TV channels</h2><p class="muted">Only add channels where ZuriFlix has explicit retransmission rights. Use an authorised HTTPS HLS (.m3u8) stream supplied by the broadcaster or CDN.</p>
+<form method="post" action="{{ url_for('admin_add_tv_channel') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row"><input class="field" name="name" placeholder="Channel name" required><input class="field" name="category" placeholder="Category (News, Sports, Kids...)" value="General"><input class="field" name="stream_url" type="url" placeholder="Authorised HTTPS HLS URL" required></div><input class="field" name="logo_url" type="url" placeholder="Logo URL (optional)" style="margin-top:8px"><label><input type="checkbox" name="rights_confirmed" value="yes" required> I confirm ZuriFlix has rights to retransmit this channel.</label><button class="btn" style="margin-top:10px">Add live channel</button></form>
+{% for ch in tv_channels %}<div class="row" style="justify-content:space-between;padding:9px 0;border-top:1px solid var(--line)"><span>{{ ch.name }} · {{ ch.category }} · {{ 'Active' if ch.is_active else 'Hidden' }}</span><form method="post" action="{{ url_for('admin_toggle_tv_channel',channel_id=ch.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn secondary small">{{ 'Hide' if ch.is_active else 'Show' }}</button></form></div>{% endfor %}</div>
+<div class="panel"><h2>Users</h2><div style="overflow-x:auto"><table><tr><th>Name</th><th>Email</th><th>Plan</th><th>Role</th><th>Action</th></tr>{% for u in users %}<tr><td>{{ u.name }}</td><td>{{ u.email }}</td><td>{{ u.plan }}</td><td>{{ u.role }}</td><td>{% if u.id != current_user.id %}<form method="post" action="{{ url_for('admin_user_role',user_id=u.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn secondary small">Toggle admin</button></form>{% endif %}</td></tr>{% endfor %}</table></div></div>
+<div class="panel"><h2>Creator submissions</h2><div style="overflow-x:auto"><table><tr><th>Creator</th><th>Title</th><th>Type</th><th>Status</th><th>Review</th></tr>{% for sub in submissions %}<tr><td>{{ sub.user.email }}</td><td>{{ sub.title }}</td><td>{{ sub.category }}</td><td>{{ sub.status }}</td><td>{% if sub.status=='pending' %}<form method="post" action="{{ url_for('admin_review_submission',submission_id=sub.id,decision='approve') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn small">Approve</button></form><form method="post" action="{{ url_for('admin_review_submission',submission_id=sub.id,decision='reject') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn secondary small">Reject</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="5">No submissions yet.</td></tr>{% endfor %}</table></div></div>
+<div class="panel"><h2>Subscriptions</h2><div style="overflow-x:auto"><table><tr><th>User</th><th>Plan</th><th>Status</th><th>Provider</th></tr>{% for s in subscriptions %}<tr><td>{{ s.user.email }}</td><td>{{ s.plan }}</td><td>{{ s.status }}</td><td>{{ s.provider }}</td></tr>{% else %}<tr><td colspan="4">No subscriptions yet.</td></tr>{% endfor %}</table></div></div>
+<script>
+document.querySelectorAll('.cf-upload-form').forEach(form=>form.addEventListener('submit',async event=>{
+ event.preventDefault(); const status=form.querySelector('.upload-status'); const file=form.querySelector('input[type=file]').files[0];
+ if(!file){status.textContent='Choose a video file first.';return;} if(file.size>200*1024*1024){status.textContent='This browser upload is limited to 200 MB. Use the Cloudflare Stream dashboard or resumable upload for larger files.';return;}
+ const csrf=form.querySelector('input[name=csrf_token]').value; const button=form.querySelector('button'); button.disabled=true;
+ try { status.textContent='Requesting a one-time secure upload URL…'; const createData=new FormData(form); const create=await fetch(form.dataset.endpoint,{method:'POST',headers:{'X-CSRFToken':csrf},body:createData}); const info=await create.json(); if(!create.ok)throw new Error(info.error||'Could not create upload URL.');
+ status.textContent='Uploading directly to the video provider…'; const uploadData=new FormData(); uploadData.append('file',file); const uploaded=await fetch(info.upload_url,{method:'POST',body:uploadData}); if(!uploaded.ok)throw new Error('Upload failed ('+uploaded.status+').');
+ status.textContent='Upload received. Encoding is now handled by Cloudflare. Refresh this page in a few minutes; the verified webhook updates readiness.';
+ } catch(error){status.textContent=error.message;} finally{button.disabled=false;}
+}));
+</script>
+{% endblock %}
